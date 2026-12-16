@@ -1,7 +1,7 @@
 Expose the Odoo modules code elements collected by the Odoo MCA modules
 through an MCP (Model Context Protocol) server.
 
-This module adds the code element tools to the MCP server declared by
+This module adds the code element tools to the MCP servers declared by
 `odoo_repository_mcp`:
 
 - search the models, fields, methods and data records collected from the
