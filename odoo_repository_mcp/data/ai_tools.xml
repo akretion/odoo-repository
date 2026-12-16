@@ -63,10 +63,31 @@
         <field name="kind">generic</field>
     </record>
 
-    <!-- Attach the tools to the MCP server -->
+    <!-- Attach the read tools to the read-only MCP server -->
     <record id="mcp_server" model="mcp.server">
         <field name="name">Odoo MCA MCP</field>
         <field name="description">MCP server exposing the Odoo MCA data.</field>
+        <field
+            name="tool_ids"
+            eval="[
+                (4, ref('module_search_tool')),
+                (4, ref('module_get_details_tool')),
+                (4, ref('module_get_dependencies_tool')),
+                (4, ref('module_list_versions_tool')),
+                (4, ref('repo_list_versions_tool')),
+                (4, ref('repo_list_repositories_tool')),
+            ]"
+        />
+    </record>
+
+    <!-- Write MCP server: all the tools, including the write ones attached
+         by the other MCP modules. Reserve its API keys to trusted clients;
+         read-only clients get a key on the server above. -->
+    <record id="mcp_server_write" model="mcp.server">
+        <field name="name">Odoo MCA MCP (Write)</field>
+        <field
+            name="description"
+        >MCP server exposing all the Odoo MCA tools, including the write ones added by the other MCP modules. Reserve its API keys to trusted clients.</field>
         <field
             name="tool_ids"
             eval="[
