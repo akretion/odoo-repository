@@ -1,8 +1,9 @@
 Expose the Odoo modules code element migration data collected by the Odoo
 MCA modules through an MCP (Model Context Protocol) server.
 
-This module adds the code element migration tools to the MCP server
-declared by `odoo_repository_mcp`:
+This module adds the code element migration tools to the MCP servers
+declared by `odoo_repository_mcp` (the write tools to the write server
+only):
 
 - follow an element across the Odoo versions: its next version
   counterpart, its timeline-linked history and its full lineage up to a

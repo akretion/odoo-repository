@@ -105,8 +105,22 @@
         <field name="kind">generic</field>
     </record>
 
-    <!-- Attach the tools to the MCP server declared by odoo_repository_mcp -->
+    <!-- Attach the read tools to the MCP servers declared by
+         odoo_repository_mcp; the write tools go to the write server only. -->
     <record id="odoo_repository_mcp.mcp_server" model="mcp.server">
+        <field
+            name="tool_ids"
+            eval="[
+                (4, ref('code_get_next_version_element_tool')),
+                (4, ref('code_get_element_history_tool')),
+                (4, ref('code_get_element_lineage_tool')),
+                (4, ref('code_get_elements_lineage_tool')),
+                (4, ref('code_list_timelines_tool')),
+                (4, ref('code_list_absent_elements_tool')),
+            ]"
+        />
+    </record>
+    <record id="odoo_repository_mcp.mcp_server_write" model="mcp.server">
         <field
             name="tool_ids"
             eval="[

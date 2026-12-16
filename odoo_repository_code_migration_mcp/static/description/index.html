@@ -372,8 +372,9 @@ ul.auto-toc {
 <p><a class="reference external image-reference" href="https://odoo-community.org/page/development-status"><img alt="Alpha" src="https://img.shields.io/badge/maturity-Alpha-red.png" /></a> <a class="reference external image-reference" href="http://www.gnu.org/licenses/agpl-3.0-standalone.html"><img alt="License: AGPL-3" src="https://img.shields.io/badge/licence-AGPL--3-blue.png" /></a> <a class="reference external image-reference" href="https://github.com/OCA/module-composition-analysis/tree/18.0/odoo_repository_code_migration_mcp"><img alt="OCA/module-composition-analysis" src="https://img.shields.io/badge/github-OCA%2Fmodule--composition--analysis-lightgray.png?logo=github" /></a> <a class="reference external image-reference" href="https://translation.odoo-community.org/projects/module-composition-analysis-18-0/module-composition-analysis-18-0-odoo_repository_code_migration_mcp"><img alt="Translate me on Weblate" src="https://img.shields.io/badge/weblate-Translate%20me-F47D42.png" /></a> <a class="reference external image-reference" href="https://runboat.odoo-community.org/builds?repo=OCA/module-composition-analysis&amp;target_branch=18.0"><img alt="Try me on Runboat" src="https://img.shields.io/badge/runboat-Try%20me-875A7B.png" /></a></p>
 <p>Expose the Odoo modules code element migration data collected by the
 Odoo MCA modules through an MCP (Model Context Protocol) server.</p>
-<p>This module adds the code element migration tools to the MCP server
-declared by <tt class="docutils literal">odoo_repository_mcp</tt>:</p>
+<p>This module adds the code element migration tools to the MCP servers
+declared by <tt class="docutils literal">odoo_repository_mcp</tt> (the write tools to the write server
+only):</p>
 <ul class="simple">
 <li>follow an element across the Odoo versions: its next version
 counterpart, its timeline-linked history and its full lineage up to a
@@ -420,11 +421,15 @@ them in the UI before they impact the migration analysis.</p>
 <tt class="docutils literal">confirm</tt> input to create or confirm a timeline directly: reserve it
 to high-confidence proposals, as a confirmed timeline immediately
 impacts the migration analysis.</p>
-<p>To allow a client to propose timelines, add its user to the
-<tt class="docutils literal">Code Timeline Editor</tt> group
-(<tt class="docutils literal">odoo_repository_code_migration_mcp.group_code_timeline_editor</tt>).
-Read-only clients only need the <tt class="docutils literal">Odoo MCA User</tt> group (see
-<tt class="docutils literal">odoo_repository_mcp</tt>).</p>
+<p>To allow a client to propose timelines:</p>
+<ul class="simple">
+<li>configure it with the <tt class="docutils literal">Odoo MCA MCP (Write)</tt> server, which exposes
+the write tools (see <tt class="docutils literal">odoo_repository_mcp</tt>)</li>
+<li>add its user to the <tt class="docutils literal">Code Timeline Editor</tt> group</li>
+</ul>
+<p>Read-only clients only need a key on the <tt class="docutils literal">Odoo MCA MCP</tt> server and the
+<tt class="docutils literal">Odoo MCA User</tt> group (see <tt class="docutils literal">odoo_repository_mcp</tt>): the write tools
+are not exposed to them at all.</p>
 </div>
 </div>
 <div class="section" id="bug-tracker">
