@@ -31,8 +31,8 @@ Odoo MCA Migration MCP
 Expose the Odoo modules migration data collected by the Odoo MCA modules
 through an MCP (Model Context Protocol) server.
 
-This module adds the migration tools to the MCP server declared by
-``odoo_repository_mcp``:
+This module adds the migration tools to the MCP servers declared by
+``odoo_repository_mcp`` (the write tools to the write server only):
 
 - get the migration status and the scan data of a module
 - list the declared module renames/replacements
@@ -67,11 +67,15 @@ accept a ``confirm`` input to create or confirm a timeline directly:
 reserve it to high-confidence proposals, as a confirmed timeline
 immediately impacts the migration analysis.
 
-To allow a client to propose timelines, add its user to the
-``Migration Timeline Editor`` group
-(``odoo_repository_migration_mcp.group_migration_timeline_editor``).
-Read-only clients only need the ``Odoo MCA User`` group (see
-``odoo_repository_mcp``).
+To allow a client to propose timelines:
+
+- configure it with the ``Odoo MCA MCP (Write)`` server, which exposes
+  the write tools (see ``odoo_repository_mcp``)
+- add its user to the ``Migration Timeline Editor`` group
+
+Read-only clients only need a key on the ``Odoo MCA MCP`` server and the
+``Odoo MCA User`` group (see ``odoo_repository_mcp``): the write tools
+are not exposed to them at all.
 
 Bug Tracker
 ===========

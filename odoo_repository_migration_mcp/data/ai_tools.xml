@@ -75,8 +75,19 @@
         <field name="kind">generic</field>
     </record>
 
-    <!-- Attach the tools to the MCP server declared by odoo_repository_mcp -->
+    <!-- Attach the read tools to the MCP servers declared by
+         odoo_repository_mcp; the write tools go to the write server only. -->
     <record id="odoo_repository_mcp.mcp_server" model="mcp.server">
+        <field
+            name="tool_ids"
+            eval="[
+                (4, ref('migration_get_module_status_tool')),
+                (4, ref('migration_list_timelines_tool')),
+                (4, ref('migration_get_data_tool')),
+            ]"
+        />
+    </record>
+    <record id="odoo_repository_mcp.mcp_server_write" model="mcp.server">
         <field
             name="tool_ids"
             eval="[
