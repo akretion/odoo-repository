@@ -114,7 +114,14 @@ class OdooModuleBranch(models.Model):
         self, module=None, source_version=None, target_version=None, repository=None
     ):
         """Get the migration status of a module for the known migration
-        paths."""
+        paths.
+
+        The status is read from the migration scan data. When the module
+        has no scan data, its confirmed module timelines are returned as
+        fallback entries: one entry per timeline, with the timeline
+        starting version as target version, a status of 'replaced' or
+        'migrate', and no scan commits.
+        """
         module_ = self._mcp_get_module(module)
         domain = [("module_branch_id.module_id", "=", module_.id)]
         if source_version:
@@ -130,6 +137,12 @@ class OdooModuleBranch(models.Model):
                 ("repository_id", "=", self._mcp_get_repository(repository).id)
             )
         migrations = self.env["odoo.module.branch.migration"].search(domain)
+        if not migrations:
+            return {
+                "migrations": self._mcp_get_status_from_timelines(
+                    module_, source_version, target_version, repository
+                )
+            }
         return {
             "migrations": [
                 {
@@ -149,6 +162,65 @@ class OdooModuleBranch(models.Model):
                 for migration in migrations
             ]
         }
+
+    def _mcp_get_status_from_timelines(
+        self, module, source_version=None, target_version=None, repository=None
+    ):
+        """Return migration status entries derived from confirmed timelines.
+
+        Fallback of `migration_get_module_status` when the module has no
+        migration scan data. Each confirmed timeline produces one entry
+        whose target version is the timeline starting version; timelines
+        without a starting version (module branch at the last known
+        version) are skipped. The status is 'replaced' for a replacement,
+        'migrate' otherwise, and no scan commits or PR URL are reported.
+        """
+        domain = [
+            ("module_branch_id.module_id", "=", module.id),
+            ("state", "=", "confirmed"),
+            ("active", "=", True),
+            ("odoo_version_id", "!=", False),
+        ]
+        if source_version:
+            domain.append(
+                (
+                    "module_branch_id.branch_id",
+                    "=",
+                    self._mcp_get_branch(source_version).id,
+                )
+            )
+        if target_version:
+            domain.append(
+                ("odoo_version_id", "=", self._mcp_get_branch(target_version).id)
+            )
+        if repository:
+            domain.append(
+                ("repository_id", "=", self._mcp_get_repository(repository).id)
+            )
+        timelines = self.env["odoo.module.branch.timeline"].search(domain)
+        return [
+            {
+                "source_version": timeline.module_branch_id.branch_id.name,
+                "target_version": timeline.odoo_version_id.name,
+                "status": (
+                    "replaced" if timeline.timeline_type == "replaced" else "migrate"
+                ),
+                "renamed_to": (
+                    timeline.next_module_id.name
+                    if timeline.timeline_type == "renamed"
+                    else None
+                ),
+                "replaced_by": (
+                    timeline.next_module_id.name
+                    if timeline.timeline_type == "replaced"
+                    else None
+                ),
+                "last_source_scanned_commit": None,
+                "last_target_scanned_commit": None,
+                "pr_url": None,
+            }
+            for timeline in timelines
+        ]
 
     @mcp_tool(MigrationDataInput, MigrationDataOutput)
     def _ai_migration_get_data(

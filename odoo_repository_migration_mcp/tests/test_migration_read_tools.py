@@ -63,6 +63,80 @@ class TestMigrationReadTools(McpMigrationCommon):
         result = self.env["odoo.module.branch"]._ai_migration_get_module_status()
         self.assertIsNotNone(result["error"])
 
+    def test_migration_get_module_status__timeline_fallback(self):
+        # test_module_c has a confirmed 'replaced' timeline and no migration
+        # scan data: the timeline is returned as a fallback entry.
+        result = self.env["odoo.module.branch"]._ai_migration_get_module_status(
+            module="test_module_c"
+        )
+        self.assertIsNone(result["error"])
+        self.assertEqual(len(result["migrations"]), 1)
+        entry = result["migrations"][0]
+        self.assertEqual(entry["source_version"], "17.0")
+        self.assertEqual(entry["target_version"], "18.0")
+        self.assertEqual(entry["status"], "replaced")
+        self.assertEqual(entry["replaced_by"], "test_module_a")
+        self.assertFalse(entry["renamed_to"])
+        self.assertIsNone(entry["last_source_scanned_commit"])
+        self.assertIsNone(entry["last_target_scanned_commit"])
+        self.assertIsNone(entry["pr_url"])
+
+    def test_migration_get_module_status__timeline_fallback__filters(self):
+        model = self.env["odoo.module.branch"]
+        result = model._ai_migration_get_module_status(
+            module="test_module_c", source_version="17.0"
+        )
+        self.assertEqual(len(result["migrations"]), 1)
+        result = model._ai_migration_get_module_status(
+            module="test_module_c", source_version="18.0"
+        )
+        self.assertEqual(result["migrations"], [])
+        result = model._ai_migration_get_module_status(
+            module="test_module_c", target_version="18.0"
+        )
+        self.assertEqual(len(result["migrations"]), 1)
+        result = model._ai_migration_get_module_status(
+            module="test_module_c", target_version="19.0"
+        )
+        self.assertEqual(result["migrations"], [])
+        result = model._ai_migration_get_module_status(
+            module="test_module_c", repository="TestOCA/test-repo"
+        )
+        self.assertEqual(len(result["migrations"]), 1)
+        result = model._ai_migration_get_module_status(
+            module="test_module_c", repository="TestProject/project-repo"
+        )
+        self.assertEqual(result["migrations"], [])
+
+    def test_migration_get_module_status__timeline_fallback__draft(self):
+        # A draft timeline does not trigger the fallback; confirming it does.
+        module = self.env["odoo.module"].create({"name": "test_module_d"})
+        module_branch = self.env["odoo.module.branch"].create(
+            {
+                "module_id": module.id,
+                "branch_id": self.branch17.id,
+                "repository_branch_id": self.repo_branch_oca_17.id,
+            }
+        )
+        timeline = self.env["odoo.module.branch.timeline"].create(
+            {
+                "module_branch_id": module_branch.id,
+                "next_module_id": self.module_a.id,
+            }
+        )
+        model = self.env["odoo.module.branch"]
+        result = model._ai_migration_get_module_status(module="test_module_d")
+        self.assertEqual(result["migrations"], [])
+        timeline.action_confirm()
+        result = model._ai_migration_get_module_status(module="test_module_d")
+        self.assertEqual(len(result["migrations"]), 1)
+        entry = result["migrations"][0]
+        self.assertEqual(entry["source_version"], "17.0")
+        self.assertEqual(entry["target_version"], "18.0")
+        self.assertEqual(entry["status"], "migrate")
+        self.assertEqual(entry["renamed_to"], "test_module_a")
+        self.assertFalse(entry["replaced_by"])
+
     def test_migration_get_data(self):
         result = self.env["odoo.module.branch"]._ai_migration_get_data(
             module="test_module_a",
