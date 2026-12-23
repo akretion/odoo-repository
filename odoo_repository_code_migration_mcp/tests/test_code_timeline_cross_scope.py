@@ -160,6 +160,87 @@ class TestCodeTimelineCrossScope(McpCodeMigrationCommon):
         cls.model_project_new_18 = cls._create_model_branch(
             cls.module_branch_project_18, cls.model_version_project_new_18
         )
+        # Cross-repository move: source model in A/17 (TestOCA/test-repo)
+        cls.odoo_model_cross_repo_move_old = env["odoo.model"].create(
+            {"name": "cross_repo_move.old"}
+        )
+        cls.model_version_cross_repo_move_old_17 = env["odoo.model.version"].create(
+            {
+                "odoo_model_id": cls.odoo_model_cross_repo_move_old.id,
+                "odoo_version_id": cls.branch17.id,
+            }
+        )
+        cls.model_cross_repo_move_old_17 = cls._create_model_branch(
+            cls.module_branch_a17, cls.model_version_cross_repo_move_old_17
+        )
+        # Cross-repository field move: source model and field in A/17, target
+        # field on 'project.new' in test_module_project/18 (TestProject)
+        cls.odoo_model_cross_repo_field_old = env["odoo.model"].create(
+            {"name": "cross_repo_field.old"}
+        )
+        cls.model_version_cross_repo_field_old_17 = env["odoo.model.version"].create(
+            {
+                "odoo_model_id": cls.odoo_model_cross_repo_field_old.id,
+                "odoo_version_id": cls.branch17.id,
+            }
+        )
+        cls.model_cross_repo_field_old_17 = cls._create_model_branch(
+            cls.module_branch_a17, cls.model_version_cross_repo_field_old_17
+        )
+        cls.field_cross_repo_old_17 = cls._create_field(
+            cls.model_cross_repo_field_old_17, "cross_repo_field"
+        )
+        cls.field_cross_repo_new_18_project = cls._create_field(
+            cls.model_project_new_18, "cross_repo_field_new"
+        )
+        cls.field_cross_repo_newer_18_project = cls._create_field(
+            cls.model_project_new_18, "cross_repo_field_newer"
+        )
+        # Field pure move across repositories: the module and model are
+        # hosted by both repositories on 18.0
+        cls.field_name_18_project = cls._create_field(
+            cls.model_partner_18_project, "name"
+        )
+        # Cross-repository update: source model in A/17, two target models in
+        # test_module_project/18 (TestProject)
+        cls.odoo_model_cross_repo_update_old = env["odoo.model"].create(
+            {"name": "cross_repo_update.old"}
+        )
+        cls.model_version_cross_repo_update_old_17 = env["odoo.model.version"].create(
+            {
+                "odoo_model_id": cls.odoo_model_cross_repo_update_old.id,
+                "odoo_version_id": cls.branch17.id,
+            }
+        )
+        cls.model_cross_repo_update_old_17 = cls._create_model_branch(
+            cls.module_branch_a17, cls.model_version_cross_repo_update_old_17
+        )
+        cls.odoo_model_project_newer = env["odoo.model"].create(
+            {"name": "project.newer"}
+        )
+        cls.model_version_project_newer_18 = env["odoo.model.version"].create(
+            {
+                "odoo_model_id": cls.odoo_model_project_newer.id,
+                "odoo_version_id": cls.branch18.id,
+            }
+        )
+        cls.model_project_newer_18 = cls._create_model_branch(
+            cls.module_branch_project_18, cls.model_version_project_newer_18
+        )
+        # Cross-repository data move: source record in A/17, target record in
+        # test_module_project/18 (TestProject)
+        cls.data_cross_repo_17 = cls._create_data(
+            cls.module_branch_a17,
+            cls.model_version_partner_17,
+            "Cross repo record",
+            "cross_repo_record",
+        )
+        cls.data_cross_repo_18_project = cls._create_data(
+            cls.module_branch_project_18,
+            cls.model_version_partner_18,
+            "Cross repo record new",
+            "cross_repo_record_new",
+        )
         # Version gap: module C exists on 17.0 and 19.0, not on 18.0
         cls.branch19 = cls._activate_odoo_branch("19.0")
         cls.repo_branch_oca_19 = env["odoo.repository.branch"].create(
@@ -450,7 +531,7 @@ class TestCodeTimelineCrossScope(McpCodeMigrationCommon):
         self.assertIsNotNone(result["error"])
         self.assertIn("next_model", result["error"])
 
-    def test_cross_repository_rejected(self):
+    def test_cross_repository_requires_next_repository(self):
         result = self._create(
             element_type="model",
             version="17.0",
@@ -460,7 +541,300 @@ class TestCodeTimelineCrossScope(McpCodeMigrationCommon):
             next_name="project.new",
         )
         self.assertIsNotNone(result["error"])
-        self.assertIn("cross-repository", result["error"])
+        self.assertIn("next_repository", result["error"])
+
+    def test_create_model_cross_repository(self):
+        result = self._create(
+            element_type="model",
+            version="17.0",
+            module="test_module_a",
+            name="cross_repo_move.old",
+            next_module="test_module_project",
+            next_name="project.new",
+            next_repository="project-repo",
+            note=SOURCE_URL,
+            confirm=True,
+        )
+        self.assertIsNone(result["error"])
+        self.assertEqual(result["timeline"]["state"], "confirmed")
+        next_ = result["timeline"]["next"]
+        self.assertEqual(next_["module"], "test_module_project")
+        self.assertEqual(next_["version"], "18.0")
+        self.assertEqual(next_["name"], "project.new")
+        # The confirmed timeline drives the next version analysis
+        result = self.env["odoo.module.branch"]._ai_code_get_next_version_element(
+            element_type="model",
+            version="17.0",
+            module="test_module_a",
+            name="cross_repo_move.old",
+        )
+        self.assertIsNone(result["error"])
+        self.assertEqual(result["state"], "available")
+        self.assertEqual(result["next"]["module"], "test_module_project")
+        self.assertEqual(result["next"]["name"], "project.new")
+        self.assertEqual(result["timeline"]["type"], "moved")
+        self.assertEqual(result["timeline"]["state"], "confirmed")
+
+    def test_create_field_cross_repository(self):
+        result = self._create(
+            element_type="field",
+            version="17.0",
+            module="test_module_a",
+            model="cross_repo_field.old",
+            name="cross_repo_field",
+            next_module="test_module_project",
+            next_model="project.new",
+            next_name="cross_repo_field_new",
+            next_repository="TestProject/project-repo",
+            note="Field moved to another repository.",
+        )
+        self.assertIsNone(result["error"])
+        next_ = result["timeline"]["next"]
+        self.assertEqual(next_["module"], "test_module_project")
+        self.assertEqual(next_["model"], "project.new")
+        self.assertEqual(next_["name"], "cross_repo_field_new")
+
+    def test_create_field_cross_repository_pure_move(self):
+        # The module and model are hosted by both repositories on 18.0:
+        # 'next_repository' alone must resolve the target model and field in
+        # that repository, not through the repository-agnostic model lineage.
+        result = self._create(
+            element_type="field",
+            version="17.0",
+            module="test_module_a",
+            model="res.partner",
+            name="name",
+            next_repository="project-repo",
+            note="Field moved to another repository, same module, model and name.",
+        )
+        self.assertIsNone(result["error"])
+        next_ = result["timeline"]["next"]
+        self.assertEqual(next_["module"], "test_module_a")
+        self.assertEqual(next_["model"], "res.partner")
+        self.assertEqual(next_["name"], "name")
+        timeline = self.env["odoo.code.timeline"].browse(result["timeline"]["id"])
+        self.assertEqual(timeline.next_field_id, self.field_name_18_project)
+        self.assertNotEqual(timeline.next_field_id, self.field_name_18)
+
+    def test_create_data_cross_repository_full_xml_id(self):
+        # No 'next_module': the full XML ID fallback resolves the target in
+        # the repository given by 'next_repository'.
+        result = self._create(
+            element_type="data",
+            version="17.0",
+            module="test_module_a",
+            name="cross_repo_record",
+            next_name="test_module_project.cross_repo_record_new",
+            next_repository="project-repo",
+            note="Data record moved to another repository.",
+        )
+        self.assertIsNone(result["error"])
+        next_ = result["timeline"]["next"]
+        self.assertEqual(next_["module"], "test_module_project")
+        self.assertEqual(next_["name"], "test_module_project.cross_repo_record_new")
+
+    def test_update_cross_repository_target(self):
+        result = self._create(
+            element_type="model",
+            version="17.0",
+            module="test_module_a",
+            name="cross_repo_update.old",
+            next_module="test_module_project",
+            next_name="project.new",
+            next_repository="project-repo",
+            note="Model moved to another repository.",
+        )
+        self.assertIsNone(result["error"])
+        # Only the target name changes: the target repository is reused
+        result = self._update(
+            element_type="model",
+            version="17.0",
+            module="test_module_a",
+            name="cross_repo_update.old",
+            next_name="project.newer",
+        )
+        self.assertIsNone(result["error"])
+        next_ = result["timeline"]["next"]
+        self.assertEqual(next_["module"], "test_module_project")
+        self.assertEqual(next_["name"], "project.newer")
+        # The target repository can also be set explicitly ('org/name' format)
+        result = self._update(
+            element_type="model",
+            version="17.0",
+            module="test_module_a",
+            name="cross_repo_update.old",
+            next_name="project.new",
+            next_repository="TestProject/project-repo",
+        )
+        self.assertIsNone(result["error"])
+        next_ = result["timeline"]["next"]
+        self.assertEqual(next_["module"], "test_module_project")
+        self.assertEqual(next_["name"], "project.new")
+
+    def test_cross_repository_target_module_not_in_repository(self):
+        # 'test_module_b' is hosted by the source repository, not by the one
+        # given in 'next_repository'.
+        result = self._create(
+            element_type="model",
+            version="17.0",
+            module="test_module_a",
+            name="cross_repo.old",
+            next_module="test_module_b",
+            next_name="cross.new",
+            next_repository="project-repo",
+        )
+        self.assertIsNotNone(result["error"])
+        self.assertIn("test_module_b", result["error"])
+        self.assertIn("project-repo", result["error"])
+
+    def test_removed_rejects_next_repository(self):
+        result = self._create(
+            element_type="field",
+            version="17.0",
+            module="test_module_a",
+            model="cross.old",
+            name="remove_field",
+            timeline_type="removed",
+            next_repository="project-repo",
+        )
+        self.assertIsNotNone(result["error"])
+        self.assertIn("not expected", result["error"])
+
+    def test_create_model_cross_repository_same_module_name(self):
+        # The module is hosted by both repositories on 18.0: 'next_repository'
+        # alone (pure move) must resolve the target in that repository, not
+        # silently prefer the source one.
+        result = self._create(
+            element_type="model",
+            version="17.0",
+            module="test_module_a",
+            name="res.partner",
+            next_repository="project-repo",
+            note="Model moved to another repository, same module and name.",
+        )
+        self.assertIsNone(result["error"])
+        next_ = result["timeline"]["next"]
+        self.assertEqual(next_["module"], "test_module_a")
+        self.assertEqual(next_["version"], "18.0")
+        self.assertEqual(next_["name"], "res.partner")
+        timeline = self.env["odoo.code.timeline"].browse(result["timeline"]["id"])
+        self.assertEqual(timeline.next_model_id, self.model_partner_18_project)
+        self.assertNotEqual(timeline.next_model_id, self.model_partner_18)
+
+    def test_create_model_cross_repository_same_name_not_in_repository(self):
+        # 'test_module_gap' is not hosted by the target repository: the error
+        # must be loud, whether the target module is explicit or not.
+        result = self._create(
+            element_type="model",
+            version="17.0",
+            module="test_module_gap",
+            name="gap.old",
+            next_name="gap.new",
+            next_repository="project-repo",
+        )
+        self.assertIsNotNone(result["error"])
+        self.assertIn("project-repo", result["error"])
+        self.assertIn("next_module", result["error"])
+        result = self._create(
+            element_type="model",
+            version="17.0",
+            module="test_module_gap",
+            name="gap.old",
+            next_module="test_module_gap",
+            next_name="gap.new",
+            next_repository="project-repo",
+        )
+        self.assertIsNotNone(result["error"])
+        self.assertIn("project-repo", result["error"])
+
+    def test_create_data_cross_repository_fallback_outside_lineage_module(self):
+        # The source module is not hosted by the target repository: without
+        # an explicit 'next_module', the full XML ID fallback must still
+        # search the whole target repository.
+        result = self._create(
+            element_type="data",
+            version="17.0",
+            module="test_module_b",
+            name="override_record",
+            next_name="test_module_project.cross_repo_record_new",
+            next_repository="project-repo",
+            note="Data record moved to another repository and module.",
+        )
+        self.assertIsNone(result["error"])
+        next_ = result["timeline"]["next"]
+        self.assertEqual(next_["module"], "test_module_project")
+        self.assertEqual(next_["name"], "test_module_project.cross_repo_record_new")
+
+    def test_update_cross_repository_field(self):
+        result = self._create(
+            element_type="field",
+            version="17.0",
+            module="test_module_a",
+            model="cross_repo_field.old",
+            name="cross_repo_field",
+            next_module="test_module_project",
+            next_model="project.new",
+            next_name="cross_repo_field_new",
+            next_repository="project-repo",
+            note="Field moved to another repository.",
+        )
+        self.assertIsNone(result["error"])
+        # Only the target name changes: the target module, model and
+        # repository are reused.
+        result = self._update(
+            element_type="field",
+            version="17.0",
+            module="test_module_a",
+            model="cross_repo_field.old",
+            name="cross_repo_field",
+            next_name="cross_repo_field_newer",
+        )
+        self.assertIsNone(result["error"])
+        next_ = result["timeline"]["next"]
+        self.assertEqual(next_["module"], "test_module_project")
+        self.assertEqual(next_["model"], "project.new")
+        self.assertEqual(next_["name"], "cross_repo_field_newer")
+        timeline = self.env["odoo.code.timeline"].browse(result["timeline"]["id"])
+        target_branch = timeline.next_field_id.module_branch_model_id.module_branch_id
+        self.assertEqual(target_branch.repository_id, self.repo_project)
+
+    def test_confirmed_timeline_rejects_next_repository(self):
+        result = self._update(
+            element_type="field",
+            version="17.0",
+            module="test_module_a",
+            model="res.partner",
+            name="old_name",
+            next_repository="project-repo",
+        )
+        self.assertIsNotNone(result["error"])
+        self.assertIn("only its note can be updated", result["error"])
+
+    def test_update_removed_rejects_next_repository(self):
+        result = self._update(
+            element_type="field",
+            version="17.0",
+            module="test_module_a",
+            model="res.partner",
+            name="draft_field",
+            timeline_type="removed",
+            next_repository="project-repo",
+        )
+        self.assertIsNotNone(result["error"])
+        self.assertIn("not expected", result["error"])
+
+    def test_unknown_next_repository(self):
+        result = self._create(
+            element_type="model",
+            version="17.0",
+            module="test_module_a",
+            name="cross_repo.old",
+            next_module="test_module_project",
+            next_name="project.new",
+            next_repository="unknown-repo",
+        )
+        self.assertIsNotNone(result["error"])
+        self.assertIn("Unknown repository", result["error"])
 
     def test_next_version_follows_cross_module_data(self):
         result = self._create(

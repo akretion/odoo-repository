@@ -135,6 +135,16 @@ class TimelineCreateInput(ElementInput, TimelineCreateFields):
             "methods."
         ),
     )
+    next_repository: str | None = pydantic.Field(
+        default=None,
+        description=(
+            "Repository hosting the target element ('name' or 'org/name') "
+            "when it moved to another repository (default: the source "
+            "repository). Required when the target module is not hosted by "
+            "the source repository; can be used alone for a pure move "
+            "(same module and name/XML ID)."
+        ),
+    )
 
 
 class TimelineOutput(pydantic.BaseModel):
@@ -178,6 +188,14 @@ class TimelineUpdateInput(ElementInput, TimelineUpdateFields):
             "field or method moved to another model (default: the current "
             "target model if any, else the source model). Only for fields "
             "and methods."
+        ),
+    )
+    next_repository: str | None = pydantic.Field(
+        default=None,
+        description=(
+            "Repository hosting the target element ('name' or 'org/name') "
+            "when it moved to another repository (default: the current "
+            "target repository if any, else the source repository)."
         ),
     )
 
@@ -311,12 +329,20 @@ class OdooCodeTimeline(models.Model):
             return element.xml_id
         return element.name
 
-    def _mcp_get_target_module_branch(self, element, next_module=None):
+    def _mcp_get_target_module_branch(
+        self, element, next_module=None, next_repository=None
+    ):
         """Return the module branch hosting the target element.
 
         By default the module lineage of the source module is followed (module
         renames/replacements included). An explicit `next_module` targets
-        another module of the same repository.
+        another module of the source repository, or of the repository given
+        by `next_repository` (a resolved `odoo.repository` record). With
+        `next_repository` and no explicit `next_module`, the lineage module
+        is resolved in that repository; if it is not hosted there, a data
+        element without explicit target module gets no branch so the full
+        XML ID fallback can search the whole repository, and any other
+        element raises an error.
         """
         source_branch = element.module_branch_id
         target_module_name = next_module or source_branch.module_name
@@ -331,13 +357,14 @@ class OdooCodeTimeline(models.Model):
                     "is scanned (is the next version of the module scanned?)."
                 )
             # A module can be hosted by several repositories: prefer the next
-            # branch of the source repository (the lineage branch may belong
-            # to another repository).
-            if source_branch.repository_id:
+            # branch of the target repository (the source repository by
+            # default; the lineage branch may belong to another repository).
+            repository = next_repository or source_branch.repository_id
+            if repository:
                 target_branch = self.env["odoo.module.branch"].search(
                     [
                         ("module_id", "=", lineage_branch.module_id.id),
-                        ("repository_id", "=", source_branch.repository_id.id),
+                        ("repository_id", "=", repository.id),
                         (
                             "branch_sequence",
                             ">=",
@@ -349,6 +376,26 @@ class OdooCodeTimeline(models.Model):
                 )
                 if target_branch:
                     return target_branch
+                if next_repository:
+                    if next_module:
+                        raise ValueError(
+                            f"No module '{target_module_name}' found in "
+                            f"repository '{next_repository.display_name}' for "
+                            "an Odoo version after "
+                            f"'{source_branch.branch_id.name}'."
+                        )
+                    if self._get_element_type(element._name) != "data":
+                        raise ValueError(
+                            f"No later version of module "
+                            f"'{lineage_branch.module_name}' found in "
+                            f"repository '{next_repository.display_name}': "
+                            "specify 'next_module' if the element moved to "
+                            "another module of that repository."
+                        )
+                    # Data element without an explicit target module: the
+                    # target may live in another module of the repository,
+                    # resolved by the full XML ID fallback.
+                    return self.env["odoo.module.branch"].browse()
             return lineage_branch
         if not source_branch.branch_id.next_id:
             raise ValueError(
@@ -358,7 +405,7 @@ class OdooCodeTimeline(models.Model):
             ("module_name", "=", target_module_name),
             ("branch_sequence", ">=", source_branch.branch_id.next_id.sequence),
         ]
-        repository = source_branch.repository_id
+        repository = next_repository or source_branch.repository_id
         if repository:
             domain.append(("repository_id", "=", repository.id))
         else:
@@ -369,6 +416,12 @@ class OdooCodeTimeline(models.Model):
         )
         if target_branch:
             return target_branch
+        if next_repository:
+            raise ValueError(
+                f"No module '{target_module_name}' found in repository "
+                f"'{next_repository.display_name}' for an Odoo version after "
+                f"'{source_branch.branch_id.name}'."
+            )
         if repository:
             other_branch = self.env["odoo.module.branch"].search(
                 [
@@ -388,7 +441,8 @@ class OdooCodeTimeline(models.Model):
                     f"The target module '{target_module_name}' is not hosted "
                     f"by repository '{repository.display_name}' (found in "
                     f"'{other_branch.repository_id.display_name}'): "
-                    "cross-repository moves are not supported."
+                    "cross-repository moves require the 'next_repository' "
+                    "input."
                 )
         raise ValueError(
             f"No module '{target_module_name}' found for an Odoo version after "
@@ -396,9 +450,19 @@ class OdooCodeTimeline(models.Model):
         )
 
     def _mcp_get_target_model(
-        self, element, target_branch, next_model=None, next_module=None
+        self,
+        element,
+        target_branch,
+        next_model=None,
+        next_module=None,
+        next_repository=None,
     ):
         """Return the model record hosting the target field/method."""
+        repository_context = (
+            f" in repository '{next_repository.display_name}'"
+            if next_repository
+            else ""
+        )
         if next_model:
             target_model = self.env["odoo.module.branch.model"].search(
                 [
@@ -411,13 +475,16 @@ class OdooCodeTimeline(models.Model):
                 raise ValueError(
                     f"No model '{next_model}' found in module "
                     f"'{target_branch.module_name}' on Odoo version "
-                    f"'{target_branch.branch_id.name}'."
+                    f"'{target_branch.branch_id.name}'{repository_context}."
                 )
             return target_model
         source_branch = element.module_branch_id
-        if next_module and next_module != source_branch.module_name:
-            # The target module is explicit: the source model name is reused
-            # unless the caller provided 'next_model'.
+        if (next_module and next_module != source_branch.module_name) or (
+            next_repository
+        ):
+            # The target module or repository is explicit: the source model
+            # name is reused unless the caller provided 'next_model' (the
+            # model lineage is not repository-scoped).
             target_model = self.env["odoo.module.branch.model"].search(
                 [
                     ("module_branch_id", "=", target_branch.id),
@@ -429,8 +496,8 @@ class OdooCodeTimeline(models.Model):
                 raise ValueError(
                     f"No model '{element.odoo_model_name}' found in module "
                     f"'{target_branch.module_name}' on Odoo version "
-                    f"'{target_branch.branch_id.name}'; provide 'next_model' "
-                    "if the model was renamed."
+                    f"'{target_branch.branch_id.name}'{repository_context}; "
+                    "provide 'next_model' if the model was renamed."
                 )
             return target_model
         source_model = element.module_branch_model_id
@@ -443,12 +510,13 @@ class OdooCodeTimeline(models.Model):
             )
         return target_model
 
-    def _mcp_find_data_by_full_xml_id(self, element, next_name):
+    def _mcp_find_data_by_full_xml_id(self, element, next_name, next_repository=None):
         """Find a data record by full XML ID in later module branches.
 
         Fallback used when no explicit target module is given: a full XML ID
         is expected to be unique enough to identify the target across the
-        modules of the same repository.
+        modules of the source repository, or of the repository given by
+        `next_repository` (a resolved `odoo.repository` record).
         """
         source_branch = element.module_branch_id
         if not source_branch.branch_id.next_id:
@@ -461,8 +529,9 @@ class OdooCodeTimeline(models.Model):
                 source_branch.branch_id.next_id.sequence,
             ),
         ]
-        if source_branch.repository_id:
-            domain.append(("repository_id", "=", source_branch.repository_id.id))
+        repository = next_repository or source_branch.repository_id
+        if repository:
+            domain.append(("repository_id", "=", repository.id))
         if element.data_type:
             domain.append(("data_type", "=", element.data_type))
         candidates = self.env["odoo.module.branch.data"].search(domain)
@@ -480,7 +549,13 @@ class OdooCodeTimeline(models.Model):
         return candidates
 
     def _mcp_get_updated_target(
-        self, timeline, element_type, next_name, next_module, next_model
+        self,
+        timeline,
+        element_type,
+        next_name,
+        next_module,
+        next_model,
+        next_repository=None,
     ):
         """Return the target of an update, reusing the current target scope."""
         element = timeline._get_element()
@@ -501,28 +576,40 @@ class OdooCodeTimeline(models.Model):
             and element_type in ("field", "method")
         ):
             target_model = current_target.module_branch_model_id.odoo_model_name
+        target_repository = next_repository
+        if target_repository is None and current_target:
+            target_repository = current_target.module_branch_id.repository_id
         return self._mcp_get_next_element(
             element,
             target_name,
             next_module=target_module,
             next_model=target_model,
+            next_repository=target_repository,
         )
 
     def _mcp_get_next_element(
-        self, element, next_name, next_module=None, next_model=None
+        self,
+        element,
+        next_name,
+        next_module=None,
+        next_model=None,
+        next_repository=None,
     ):
         """Return the target element of a move, resolved in the target scope.
 
         The target scope defaults to the source module/model lineage. It can
         be changed explicitly with `next_module` and `next_model` (the latter
-        for fields and methods only). The target is still stored as a record
+        for fields and methods only), and `next_repository` for a target
+        hosted by another repository. The target is still stored as a record
         reference (`next_*_id`): its module and model are deduced from it.
         """
         element_type = self._get_element_type(element._name)
         if not next_name:
             # Pure move (or merge): reuse the source identity
             next_name = self._mcp_get_element_name(element)
-        target_branch = self._mcp_get_target_module_branch(element, next_module)
+        target_branch = self._mcp_get_target_module_branch(
+            element, next_module, next_repository=next_repository
+        )
         target_model = None
         if element_type == "model":
             next_element = self.env["odoo.module.branch.model"].search(
@@ -535,24 +622,29 @@ class OdooCodeTimeline(models.Model):
         elif element_type == "data":
             # Search by full XML ID first (can be an override), then by the
             # local XML ID
-            next_element = self.env["odoo.module.branch.data"].search(
-                [
-                    ("module_branch_id", "=", target_branch.id),
-                    "|",
-                    ("full_xml_id", "=", next_name),
-                    ("xml_id", "=", next_name),
-                ],
-                limit=1,
-            )
+            next_element = self.env["odoo.module.branch.data"].browse()
+            if target_branch:
+                next_element = self.env["odoo.module.branch.data"].search(
+                    [
+                        ("module_branch_id", "=", target_branch.id),
+                        "|",
+                        ("full_xml_id", "=", next_name),
+                        ("xml_id", "=", next_name),
+                    ],
+                    limit=1,
+                )
             if not next_element and not next_module and "." in next_name:
                 # A full XML ID can identify a target living in another module
-                next_element = self._mcp_find_data_by_full_xml_id(element, next_name)
+                next_element = self._mcp_find_data_by_full_xml_id(
+                    element, next_name, next_repository=next_repository
+                )
         else:
             target_model = self._mcp_get_target_model(
                 element,
                 target_branch,
                 next_model=next_model,
                 next_module=next_module,
+                next_repository=next_repository,
             )
             next_element = self.env[ELEMENT_MODELS[element_type]].search(
                 [
@@ -565,11 +657,18 @@ class OdooCodeTimeline(models.Model):
             context = (
                 f" on model '{target_model.odoo_model_name}'" if target_model else ""
             )
+            if target_branch:
+                scope = (
+                    f"in module '{target_branch.module_name}' on Odoo version "
+                    f"'{target_branch.branch_id.name}'"
+                )
+            else:
+                # No target module branch: the search ran across the whole
+                # target repository (data full XML ID fallback).
+                scope = f"in repository '{next_repository.display_name}'"
             raise ValueError(
-                f"The new {element_type} '{next_name}' was not found in module "
-                f"'{target_branch.module_name}' on Odoo version "
-                f"'{target_branch.branch_id.name}'{context} (is the next "
-                "version of the module scanned?)."
+                f"The new {element_type} '{next_name}' was not found {scope}"
+                f"{context} (is the next version of the module scanned?)."
             )
         return next_element
 
@@ -637,6 +736,7 @@ class OdooCodeTimeline(models.Model):
         next_name=None,
         next_module=None,
         next_model=None,
+        next_repository=None,
         note=None,
         confirm=None,
         repository=None,
@@ -645,8 +745,9 @@ class OdooCodeTimeline(models.Model):
 
         For elements that moved to another module or model, set
         'next_module' and/or 'next_model'; 'next_name' can be omitted when
-        the element keeps its name/XML ID. Prefer a 'moved' timeline with
-        the target over a 'removed' one when the target is known: it
+        the element keeps its name/XML ID. A target hosted by another
+        repository requires 'next_repository'. Prefer a 'moved' timeline
+        with the target over a 'removed' one when the target is known: it
         preserves the link for the migration analysis.
         """
         if element_type in ("field", "method") and not model:
@@ -690,23 +791,30 @@ class OdooCodeTimeline(models.Model):
             "state": "draft",
         }
         if timeline_type == "removed":
-            if next_name or next_module or next_model:
+            if next_name or next_module or next_model or next_repository:
                 raise ValueError(
-                    "'next_name', 'next_module' and 'next_model' are not "
-                    "expected when the element is removed."
+                    "'next_name', 'next_module', 'next_model' and "
+                    "'next_repository' are not expected when the element is "
+                    "removed."
                 )
         else:
-            if not next_name and not (next_module or next_model):
+            if not next_name and not (next_module or next_model or next_repository):
                 raise ValueError(
                     "'next_name' is required when the element is renamed, "
-                    "unless 'next_module' or 'next_model' is set for a pure "
-                    "move (same name/XML ID)."
+                    "unless 'next_module', 'next_model' or 'next_repository' "
+                    "is set for a pure move (same name/XML ID)."
                 )
+            target_repository = (
+                self.env["odoo.module.branch"]._mcp_get_repository(next_repository)
+                if next_repository
+                else None
+            )
             values[f"next_{element_type}_id"] = self._mcp_get_next_element(
                 element,
                 next_name,
                 next_module=next_module,
                 next_model=next_model,
+                next_repository=target_repository,
             ).id
         timeline = self.create(values)
         if confirm:
@@ -714,12 +822,20 @@ class OdooCodeTimeline(models.Model):
         return {"timeline": timeline._mcp_to_dict()}
 
     def _mcp_update_confirmed_timeline(
-        self, timeline, timeline_type, next_name, next_module, next_model, note, confirm
+        self,
+        timeline,
+        timeline_type,
+        next_name,
+        next_module,
+        next_model,
+        next_repository,
+        note,
+        confirm,
     ):
         """Annotate a confirmed timeline (note only)."""
         check_confirmed_timeline_update(
             confirm,
-            (timeline_type, next_name, next_module, next_model),
+            (timeline_type, next_name, next_module, next_model, next_repository),
             note,
         )
         timeline.write({"note": note})
@@ -737,6 +853,7 @@ class OdooCodeTimeline(models.Model):
         next_name=None,
         next_module=None,
         next_model=None,
+        next_repository=None,
         note=None,
         confirm=None,
         repository=None,
@@ -745,7 +862,8 @@ class OdooCodeTimeline(models.Model):
 
         The target module/model can be changed with 'next_module' and
         'next_model'; 'next_name' can be omitted to keep the current target
-        name/XML ID. Prefer a 'moved' timeline with the target over a
+        name/XML ID. A target hosted by another repository requires
+        'next_repository'. Prefer a 'moved' timeline with the target over a
         'removed' one when the target is known: it preserves the link for
         the migration analysis. The note is HTML; on a confirmed timeline
         only the note can be updated, and it must carry a source URL.
@@ -773,6 +891,7 @@ class OdooCodeTimeline(models.Model):
                 next_name,
                 next_module,
                 next_model,
+                next_repository,
                 note,
                 confirm,
             )
@@ -780,11 +899,11 @@ class OdooCodeTimeline(models.Model):
         current_target = timeline._get_next_element()
         values = {}
         if timeline_type == "removed":
-            if next_name or next_module or next_model:
+            if next_name or next_module or next_model or next_repository:
                 raise ValueError(
-                    "'next_name', 'next_module' and 'next_model' are not "
-                    "expected when the element is removed (set "
-                    "timeline_type='moved' to declare a target)."
+                    "'next_name', 'next_module', 'next_model' and "
+                    "'next_repository' are not expected when the element is "
+                    "removed (set timeline_type='moved' to declare a target)."
                 )
             if current_target:
                 values[f"next_{element_type}_id"] = False
@@ -793,20 +912,27 @@ class OdooCodeTimeline(models.Model):
                 next_name is not None
                 or next_module is not None
                 or next_model is not None
+                or next_repository is not None
             )
             if target_changed:
+                target_repository = (
+                    self.env["odoo.module.branch"]._mcp_get_repository(next_repository)
+                    if next_repository
+                    else None
+                )
                 values[f"next_{element_type}_id"] = self._mcp_get_updated_target(
                     timeline,
                     element_type,
                     next_name,
                     next_module,
                     next_model,
+                    next_repository=target_repository,
                 ).id
             elif not current_target:
                 raise ValueError(
                     "'next_name' is required when the element is renamed, "
-                    "unless 'next_module' or 'next_model' is set for a pure "
-                    "move (same name/XML ID)."
+                    "unless 'next_module', 'next_model' or 'next_repository' "
+                    "is set for a pure move (same name/XML ID)."
                 )
         if timeline_type != timeline.timeline_type:
             values["timeline_type"] = timeline_type
@@ -815,7 +941,7 @@ class OdooCodeTimeline(models.Model):
         if not values and not confirm:
             raise ValueError(
                 "No field to update: provide 'timeline_type', 'next_name', "
-                "'next_module', 'next_model' or 'note'."
+                "'next_module', 'next_model', 'next_repository' or 'note'."
             )
         if confirm:
             check_source_of_truth(note if note is not None else timeline.note)
